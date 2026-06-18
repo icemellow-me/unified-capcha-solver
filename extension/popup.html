@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=320, initial-scale=1" />
+  <title>Unified Captcha Plugin</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <h1>Unified Captcha</h1>
+    <span class="version">v1.0.0</span>
+  </header>
+
+  <section class="row">
+    <label for="gateway-url">Gateway URL</label>
+    <input id="gateway-url" type="text" placeholder="http://172.17.0.2:8888" />
+  </section>
+
+  <section class="row">
+    <label for="gateway-key">Gateway API Key</label>
+    <input id="gateway-key" type="password" placeholder="paste key here" />
+  </section>
+
+  <section class="row toggles">
+    <label class="toggle">
+      <input id="toggle-recaptcha" type="checkbox" />
+      <span>Solve reCAPTCHA v2</span>
+    </label>
+    <label class="toggle">
+      <input id="toggle-turnstile" type="checkbox" />
+      <span>Solve Cloudflare Turnstile</span>
+    </label>
+    <label class="toggle">
+      <input id="toggle-auto" type="checkbox" />
+      <span>Auto-solve on detection</span>
+    </label>
+  </section>
+
+  <section class="row">
+    <button id="probe-health">Probe gateway /health</button>
+    <pre id="health-output" aria-live="polite"></pre>
+  </section>
+
+  <footer>
+    <button id="save" class="primary">Save</button>
+    <button id="reset">Reset defaults</button>
+    <p id="status" aria-live="polite"></p>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>
