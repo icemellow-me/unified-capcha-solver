@@ -1,36 +1,50 @@
-// api_key.js — minimal config the extension needs.
+// api_key.js — minimal config stored in chrome.storage.local.
 //
-// Everything is entered by the user once via the popup and stored in
-// chrome.storage.local.  No hard-coded URLs, no hidden settings.
+// User enters 3 servers + the same API key once via the popup. The extension
+// then tries each server in order when solving a captcha; whichever responds
+// OK first wins. Only `capacaptcha` field carries settings; legacy fields
+// (recaptchaServer, turnstileServer) are ignored.
 //
-//   settings = {
-//     recaptchaServer:  string  // e.g. "http://your-host:8866"
-//     turnstileServer:  string  // e.g. "http://your-host:8877"
-//     apiKey:           string  // the secret token the user got from the server
-//     enabledSolvers:   { recaptcha: bool, turnstile: bool }
-//     autoSolve:        bool    // automatically trigger solve on detection
-//     pollIntervalMs:   int     // gap between /res.php polls
-//     maxPollAttempts:  int     // give up after this many polls
-//   }
-
+// Captcha kinds:
+//   recaptcha  → reCAPTCHA v2 widget (method=userrecaptcha, googlekey)
+//   turnstile  → Cloudflare Turnstile (method=turnstile, sitekey)
+//   hcaptcha   → hCaptcha widget      (method=hcaptcha,   sitekey)
+//
+// Schema:
 const UnifiedCaptchaStorage = (() => {
   const STORAGE_KEY = 'unified_captcha_settings_v1';
 
   const DEFAULTS = Object.freeze({
-    recaptchaServer: '',
-    turnstileServer: '',
+    servers: [],                       // [{ url: "http://..." }, ...]
     apiKey: '',
-    enabledSolvers: { recaptcha: true, turnstile: true },
+    enabledSolvers: {
+      recaptcha: true,
+      turnstile: true,
+      hcaptcha:   true,
+    },
     autoSolve: true,
     pollIntervalMs: 3000,
     maxPollAttempts: 40,
   });
 
+  function resolveServerUrl(kind, settings, indexOffset = 0) {
+    const list = settings.servers || [];
+    if (!list.length) return '';
+    // Map kind → preferred port (best-effort; server still discriminates by method)
+    // 8855 = universal, 8866 = reCAPTCHA-ish, 8877 = Turnstile/HCaptcha-ish.
+    const portPref = kind === 'recaptcha' ? '8866' : '8867';
+    // Prefer the URL whose host:port matches preferred, else fall back to index
+    const preferred = list.find((s) => {
+      try { return new URL(s.url).port === portPref; } catch (_) { return false; }
+    });
+    if (preferred) return preferred.url;
+    return list[(indexOffset % list.length + list.length) % list.length].url;
+  }
+
   function get() {
     return new Promise((resolve) => {
       chrome.storage.local.get(STORAGE_KEY, (out) => {
         const raw = out[STORAGE_KEY] || {};
-        // shallow-merge so newer fields default safely
         const merged = {
           ...DEFAULTS,
           ...raw,
@@ -55,9 +69,7 @@ const UnifiedCaptchaStorage = (() => {
   }
 
   function clear() {
-    return new Promise((resolve) => {
-      chrome.storage.local.remove(STORAGE_KEY, resolve);
-    });
+    return new Promise((resolve) => chrome.storage.local.remove(STORAGE_KEY, resolve));
   }
 
   function onChange(callback) {
@@ -67,5 +79,5 @@ const UnifiedCaptchaStorage = (() => {
     });
   }
 
-  return { STORAGE_KEY, DEFAULTS, get, set, clear, onChange };
+  return { STORAGE_KEY, DEFAULTS, get, set, clear, onChange, resolveServerUrl };
 })();

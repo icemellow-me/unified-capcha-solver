@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=360, initial-scale=1" />
+  <meta name="viewport" content="width=380, initial-scale=1" />
   <title>Unified Captcha</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
@@ -14,18 +14,20 @@
 
   <section class="row">
     <p class="row-hint">
-      Enter the base URLs of your solver servers and your API key.
-      The extension will then solve reCAPTCHA v2, Cloudflare Turnstile,
-      and hCaptcha automatically.
+      Add one URL per colver server (each on its own port).
+      The extension will try them in order; later ports are fallbacks.
+      Common layout: <code>http://host:8855</code> (universal),
+      <code>:8866</code> (reCAPTCHA), <code>:8877</code> (Turnstile).
     </p>
   </section>
 
   <section class="row">
-    <label for="recaptcha-url">reCAPTCHA v2 server</label>
-    <input id="recaptcha-url" type="text" placeholder="http://your-host:8878" autocomplete="off" />
-
-    <label for="turnstile-url" style="margin-top:8px;">Turnstile / hCaptcha server</label>
-    <input id="turnstile-url" type="text" placeholder="http://your-host:8867" autocomplete="off" />
+    <label>Servers</label>
+    <ul id="server-list"></ul>
+    <div class="srv-row">
+      <input id="new-server" type="text" placeholder="http://host:8855" autocomplete="off" />
+      <button id="add-server" class="ghost">Add</button>
+    </div>
   </section>
 
   <section class="row">
@@ -43,7 +45,11 @@
     </label>
     <label class="toggle">
       <input id="toggle-turnstile" type="checkbox" />
-      <span>Solve Turnstile / hCaptcha</span>
+      <span>Solve Turnstile</span>
+    </label>
+    <label class="toggle">
+      <input id="toggle-hcaptcha" type="checkbox" />
+      <span>Solve hCaptcha</span>
     </label>
     <label class="toggle">
       <input id="toggle-auto" type="checkbox" />

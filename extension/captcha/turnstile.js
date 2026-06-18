@@ -1,20 +1,27 @@
-// turnstile.js + hCaptcha support.
+// turnstile.js — solve Cloudflare Turnstile.
 //
-// Detection  : UnifiedCaptchaDetector.findAnchor('turnstile' | 'hcaptcha')
-// Mode       : method=turnstile  (2captcha wire — same for both Cloudflare
-//              Turnstile and hCaptcha, the upstream solver discriminates by
-//              the sitekey it receives)
+// method=turnstile, sitekey=<key>, pageurl=<url>
+//
+// Token surfaces:
+//   <input name="cf-turnstile-response">
+//   <textarea name="cf-turnstile-response">
+//   data-callback="cfCallback" — we call window[cb](token)
 
 (function () {
-  async function trySolve(settings, kind /* 'turnstile' | 'hcaptcha' */) {
+  async function trySolve(settings) {
     if (!settings || !settings.enabledSolvers || !settings.enabledSolvers.turnstile) {
       return null;
     }
-    const anchor = UnifiedCaptchaDetector.findAnchor(kind);
-    if (!anchor) return null;
 
-    console.info('[unified-captcha] ' + kind + ': submitting', {
-      sitekey: anchor.sitekey,
+    const anchor = UnifiedCaptchaDetector.findAnchor('turnstile');
+    if (!anchor) return null;
+    if (!anchor.sitekey) {
+      console.info('[unified-captcha] turnstile: widget found but sitekey not yet readable — waiting for next tick');
+      return null;
+    }
+
+    console.info('[unified-captcha] turnstile: submitting', {
+      sitekey: anchor.sitekey.slice(0, 8) + '…',
       pageurl: anchor.pageurl,
     });
 
@@ -22,22 +29,17 @@
     try {
       result = await UnifiedCaptchaClient.solve(
         'turnstile',
-        {
-          method: 'turnstile',
-          sitekey: anchor.sitekey,
-          pageurl: anchor.pageurl,
-        },
+        { sitekey: anchor.sitekey, pageurl: anchor.pageurl },
         settings,
       );
     } catch (e) {
-      console.warn('[unified-captcha] ' + kind + ': solve failed', e);
+      console.warn('[unified-captcha] turnstile: solve failed', e.message || e);
       return null;
     }
 
     const token = result.token;
     if (!token) return null;
 
-    // 1) Inject into the standard input/textarea
     let input =
       document.querySelector('input[name="cf-turnstile-response"]') ||
       document.querySelector('textarea[name="cf-turnstile-response"]');
@@ -49,26 +51,16 @@
     }
     input.value = token;
 
-    // 2) Fire the explicit widget callback if provided
     if (anchor.callback) {
       try { window[anchor.callback](token); } catch (e) { console.warn(e); }
     }
-
-    // 3) Bubble a 'change' event
     try { input.dispatchEvent(new Event('change', { bubbles: true })); } catch (_) {}
 
-    console.info('[unified-captcha] ' + kind + ': solved ✓');
-    return { token };
-  }
-
-  /** Auto-detect & dispatch — called by background / content-script glue. */
-  async function trySolveAny(settings) {
-    const r1 = await trySolve(settings, 'turnstile');
-    if (r1) return r1;
-    return await trySolve(settings, 'hcaptcha');
+    console.info('[unified-captcha] turnstile: solved ✓');
+    return { token, serverBase: result.serverBase };
   }
 
   if (typeof window !== 'undefined') {
-    window.UnifiedCaptchaTurnstile = { trySolve, trySolveAny };
+    window.UnifiedCaptchaTurnstile = { trySolve };
   }
 })();

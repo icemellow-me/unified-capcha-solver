@@ -1,7 +1,7 @@
 {
   "name": "Unified Captcha Plugin",
-  "version": "1.1.0",
-  "description": "Standalone Chrome extension that auto-detects reCAPTCHA v2, Cloudflare Turnstile, and hCaptcha widgets, sends the sitekey to your server, and injects the solved token back into the page.",
+  "version": "1.2.0",
+  "description": "Standalone Chrome extension that auto-detects reCAPTCHA v2, Cloudflare Turnstile, and hCaptcha widgets, sends the sitekey to your server (ports 8855 / 8866 / 8877 supported), and injects the solved token back into the page.",
   "manifest_version": 3,
   "permissions": [
     "storage",
@@ -12,8 +12,9 @@
     "*://*.google.com/recaptcha/*",
     "*://*.recaptcha.net/recaptcha/*",
     "*://challenges.cloudflare.com/*",
-    "*://hcaptcha.com/*",
     "*://*.hcaptcha.com/*",
+    "*://hcaptcha.com/*",
+    "*://*/",
     "<all_urls>"
   ],
   "background": {
@@ -43,7 +44,9 @@
         "lib/api_client.js",
         "captcha/detect.js",
         "captcha/recaptcha.js",
-        "captcha/turnstile.js"
+        "captcha/turnstile.js",
+        "captcha/hcaptcha.js",
+        "captcha/dispatcher.js"
       ],
       "run_at": "document_idle",
       "all_frames": true

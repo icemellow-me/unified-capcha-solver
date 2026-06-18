@@ -1,12 +1,8 @@
 // background.js — service worker.
 //
-// Two responsibilities:
-//   1. Bridge for the popup to read/write chrome.storage without race conditions.
-//   2. When `autoSolve` is on and a content script requests it, kick the
-//      solver off in response to tab load events.
-//
-// Note: in MV3, content scripts can read chrome.storage.local directly —
-// we keep this layer for the popup so the popup never has to import api_key.js.
+// Acts as the message bridge so the popup never has to import api_key.js.
+// Content scripts read chrome.storage directly; storage change events
+// propagate to them automatically via `UnifiedCaptchaStorage.onChange`.
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || typeof msg.type !== 'string') return false;
@@ -36,21 +32,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       return true;
     }
 
-    case 'probe_servers': {
-      const settings = msg.settings || {};
-      Promise.all([
-        UnifiedCaptchaClient.probe('recaptcha', settings).then((r) => ['recaptcha', r]),
-        UnifiedCaptchaClient.probe('turnstile', settings).then((r) => ['turnstile', r]),
-      ])
-        .then((pairs) => sendResponse({ ok: true, results: Object.fromEntries(pairs) }))
-        .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    case 'clear_settings': {
+      chrome.storage.local.remove(UnifiedCaptchaStorage.STORAGE_KEY, () => sendResponse({ ok: true }));
       return true;
     }
 
-    case 'clear_settings': {
-      chrome.storage.local.remove(UnifiedCaptchaStorage.STORAGE_KEY, () => {
-        sendResponse({ ok: true });
-      });
+    case 'probe_servers': {
+      const settings = msg.settings || {};
+      UnifiedCaptchaClient.probeAll(settings)
+        .then((results) => sendResponse({ ok: true, results }))
+        .catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
     }
 
