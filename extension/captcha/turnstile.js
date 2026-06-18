@@ -1,69 +1,74 @@
-// turnstile.js — solve Cloudflare Turnstile via the unified gateway.
+// turnstile.js + hCaptcha support.
 //
-// Strategy:
-//   1. Find the `.cf-turnstile` (or any [data-sitekey]) widget.
-//   2. Extract sitekey + pageurl.
-//   3. Submit via UnifiedCaptchaClient.solve('turnstile', ...).
-//   4. Inject the token into the page via the standard input/textarea.
+// Detection  : UnifiedCaptchaDetector.findAnchor('turnstile' | 'hcaptcha')
+// Mode       : method=turnstile  (2captcha wire — same for both Cloudflare
+//              Turnstile and hCaptcha, the upstream solver discriminates by
+//              the sitekey it receives)
 
 (function () {
-  async function trySolve(settings) {
+  async function trySolve(settings, kind /* 'turnstile' | 'hcaptcha' */) {
     if (!settings || !settings.enabledSolvers || !settings.enabledSolvers.turnstile) {
       return null;
     }
+    const anchor = UnifiedCaptchaDetector.findAnchor(kind);
+    if (!anchor) return null;
 
-    const widget = document.querySelector('.cf-turnstile, [data-sitekey]');
-    if (!widget) return null;
-    const sitekey = widget.getAttribute('data-sitekey');
-    if (!sitekey) return null;
-    const pageurl = window.location.href;
+    console.info('[unified-captcha] ' + kind + ': submitting', {
+      sitekey: anchor.sitekey,
+      pageurl: anchor.pageurl,
+    });
 
-    console.info('[unified-captcha] turnstile: submitting', { sitekey, pageurl });
+    let result;
+    try {
+      result = await UnifiedCaptchaClient.solve(
+        'turnstile',
+        {
+          method: 'turnstile',
+          sitekey: anchor.sitekey,
+          pageurl: anchor.pageurl,
+        },
+        settings,
+      );
+    } catch (e) {
+      console.warn('[unified-captcha] ' + kind + ': solve failed', e);
+      return null;
+    }
 
-    const result = await UnifiedCaptchaClient.solve(
-      'turnstile',
-      {
-        method: 'turnstile',
-        sitekey,
-        pageurl,
-        json: 0,
-      },
-      settings
-    );
+    const token = result.token;
+    if (!token) return null;
 
-    const tokenValue = result.token;
-
-    // Turnstile token surfaces are typically:
-    //   <input name="cf-turnstile-response">
-    //   inputs under the widget with that name
-    //   window.turnstile.getResponse() reads from these
+    // 1) Inject into the standard input/textarea
     let input =
       document.querySelector('input[name="cf-turnstile-response"]') ||
-      widget.querySelector('input[name="cf-turnstile-response"]') ||
       document.querySelector('textarea[name="cf-turnstile-response"]');
-
     if (!input) {
       input = document.createElement('input');
       input.type = 'hidden';
       input.name = 'cf-turnstile-response';
-      (widget.parentNode || document.body).appendChild(input);
+      document.body.appendChild(input);
     }
-    input.value = tokenValue;
+    input.value = token;
 
-    // Fire widget callback if present
-    const cbName = widget.getAttribute('data-callback');
-    if (cbName && typeof window[cbName] === 'function') {
-      try { window[cbName](tokenValue); } catch (e) { console.warn(e); }
-    } else if (typeof window['turnstile'] !== 'undefined' && window.turnstile) {
-      // Try imperative API as last resort (no-op for older widgets)
-      try { window.turnstile.execute(widget, { token: tokenValue }); } catch (e) {}
+    // 2) Fire the explicit widget callback if provided
+    if (anchor.callback) {
+      try { window[anchor.callback](token); } catch (e) { console.warn(e); }
     }
-    try { input.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
-    console.info('[unified-captcha] turnstile: solved');
-    return result;
+
+    // 3) Bubble a 'change' event
+    try { input.dispatchEvent(new Event('change', { bubbles: true })); } catch (_) {}
+
+    console.info('[unified-captcha] ' + kind + ': solved ✓');
+    return { token };
+  }
+
+  /** Auto-detect & dispatch — called by background / content-script glue. */
+  async function trySolveAny(settings) {
+    const r1 = await trySolve(settings, 'turnstile');
+    if (r1) return r1;
+    return await trySolve(settings, 'hcaptcha');
   }
 
   if (typeof window !== 'undefined') {
-    window.UnifiedCaptchaTurnstile = { trySolve };
+    window.UnifiedCaptchaTurnstile = { trySolve, trySolveAny };
   }
 })();

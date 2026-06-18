@@ -1,29 +1,42 @@
-// api_key.js — namespace for the unified captcha plugin
-// Owns persistent settings (gateway URL + key, per-solver toggles).
+// api_key.js — minimal config the extension needs.
+//
+// Everything is entered by the user once via the popup and stored in
+// chrome.storage.local.  No hard-coded URLs, no hidden settings.
+//
+//   settings = {
+//     recaptchaServer:  string  // e.g. "http://your-host:8866"
+//     turnstileServer:  string  // e.g. "http://your-host:8877"
+//     apiKey:           string  // the secret token the user got from the server
+//     enabledSolvers:   { recaptcha: bool, turnstile: bool }
+//     autoSolve:        bool    // automatically trigger solve on detection
+//     pollIntervalMs:   int     // gap between /res.php polls
+//     maxPollAttempts:  int     // give up after this many polls
+//   }
 
 const UnifiedCaptchaStorage = (() => {
   const STORAGE_KEY = 'unified_captcha_settings_v1';
 
   const DEFAULTS = Object.freeze({
-    gatewayBaseUrl: 'http://172.17.0.2:8888',
-    gatewayApiKey: '',
-    enabledSolvers: {
-      recaptcha: true,
-      turnstile: true,
-    },
+    recaptchaServer: '',
+    turnstileServer: '',
+    apiKey: '',
+    enabledSolvers: { recaptcha: true, turnstile: true },
     autoSolve: true,
     pollIntervalMs: 3000,
     maxPollAttempts: 40,
   });
 
-  function get(keys) {
+  function get() {
     return new Promise((resolve) => {
-      chrome.storage.local.get(keys || STORAGE_KEY, (out) => {
-        if (keys !== undefined && !Array.isArray(keys)) {
-          resolve(out[STORAGE_KEY]);
-          return;
-        }
-        resolve(out);
+      chrome.storage.local.get(STORAGE_KEY, (out) => {
+        const raw = out[STORAGE_KEY] || {};
+        // shallow-merge so newer fields default safely
+        const merged = {
+          ...DEFAULTS,
+          ...raw,
+          enabledSolvers: { ...DEFAULTS.enabledSolvers, ...(raw.enabledSolvers || {}) },
+        };
+        resolve(merged);
       });
     });
   }
@@ -31,13 +44,11 @@ const UnifiedCaptchaStorage = (() => {
   function set(partial) {
     return new Promise((resolve, reject) => {
       chrome.storage.local.get(STORAGE_KEY, (current) => {
-        const merged = { ...(current[STORAGE_KEY] || {}), ...partial };
+        const prev = current[STORAGE_KEY] || {};
+        const merged = { ...prev, ...partial };
         chrome.storage.local.set({ [STORAGE_KEY]: merged }, () => {
-          if (chrome.runtime.lastError) {
-            reject(chrome.runtime.lastError);
-          } else {
-            resolve(merged);
-          }
+          if (chrome.runtime.lastError) return reject(chrome.runtime.lastError);
+          resolve(merged);
         });
       });
     });
@@ -49,16 +60,12 @@ const UnifiedCaptchaStorage = (() => {
     });
   }
 
-  return {
-    STORAGE_KEY,
-    DEFAULTS,
-    get,
-    set,
-    clear,
-  };
-})();
+  function onChange(callback) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local' || !changes[STORAGE_KEY]) return;
+      callback(changes[STORAGE_KEY].newValue || {});
+    });
+  }
 
-// Self test / sanity log (visible in service worker console only)
-if (typeof self !== 'undefined' && self.console) {
-  console.debug('[UnifiedCaptchaStorage] loaded');
-}
+  return { STORAGE_KEY, DEFAULTS, get, set, clear, onChange };
+})();

@@ -1,67 +1,68 @@
-// recaptcha.js — solveGoogle reCAPTCHA v2 via the unified gateway.
+// recaptcha.js — solve Google reCAPTCHA v2.
 //
-// Strategy:
-//   1. Find a reCAPTCHA anchor element on the page.
-//   2. Extract googlekey + pageurl.
-//   3. Submit via `UnifiedCaptchaClient.solve('recaptcha', ...)`.
-//   4. Inject the resulting token into the page's `g-recaptcha-response` field,
-//      then dispatch the standard callback reload (which forms rely on).
+// Detection  : UnifiedCaptchaDetector.findAnchor('recaptcha')
+// Mode       : method=userrecaptcha  (2captcha wire format)
+// Submit     : user's `recaptchaServer` (e.g. http://server:8878)
+// Token in   : <textarea name="g-recaptcha-response">
 
 (function () {
+  /**
+   * Try to solve any reCAPTCHA widget on this page.
+   * Returns the solved token on success, or null if nothing to solve / disabled.
+   */
   async function trySolve(settings) {
     if (!settings || !settings.enabledSolvers || !settings.enabledSolvers.recaptcha) {
       return null;
     }
-
-    const anchor = document.querySelector(
-      '.g-recaptcha[data-sitekey], #rc-imageselect, .g-recaptcha'
-    );
+    const anchor = UnifiedCaptchaDetector.findAnchor('recaptcha');
     if (!anchor) return null;
-    const sitekey = anchor.getAttribute('data-sitekey');
-    if (!sitekey) return null;
-    const pageurl = window.location.href;
 
-    console.info('[unified-captcha] recaptcha: submitting', { sitekey, pageurl });
+    console.info('[unified-captcha] recaptcha: submitting', { sitekey: anchor.sitekey, pageurl: anchor.pageurl });
 
-    const result = await UnifiedCaptchaClient.solve(
-      'recaptcha',
-      {
-        method: 'userrecaptcha',
-        googlekey: sitekey,
-        pageurl,
-        json: 0,
-      },
-      settings
-    );
-
-    // Inject token: fill the textarea most forms rely on.
-    const targetTextarea =
-      document.querySelector('#g-recaptcha-response') ||
-      document.querySelector('[name="g-recaptcha-response"]') ||
-      (function () {
-        const ta = document.createElement('textarea');
-        ta.name = 'g-recaptcha-response';
-        ta.id = 'g-recaptcha-response';
-        ta.style.display = 'none';
-        (anchor.parentNode || document.body).appendChild(ta);
-        return ta;
-      })();
-    targetTextarea.value = result.token;
-
-    // Fire callback if the site provided one
-    const cbName = anchor.getAttribute('data-callback');
-    if (cbName && typeof window[cbName] === 'function') {
-      try { window[cbName](result.token); } catch (e) { console.warn(e); }
-    }
-    // Common form-resubmit pattern
+    let result;
     try {
-      targetTextarea.dispatchEvent(new Event('change', { bubbles: true }));
-    } catch (e) {}
-    console.info('[unified-captcha] recaptcha: solved');
-    return result;
+      result = await UnifiedCaptchaClient.solve(
+        'recaptcha',
+        {
+          method: 'userrecaptcha',
+          googlekey: anchor.sitekey,
+          pageurl: anchor.pageurl,
+        },
+        settings,
+      );
+    } catch (e) {
+      console.warn('[unified-captcha] recaptcha: solve failed', e);
+      return null;
+    }
+
+    const token = result.token;
+    if (!token) return null;
+
+    // 1) Inject into the standard textarea (most forms rely on this)
+    let textarea =
+      document.querySelector('#g-recaptcha-response') ||
+      document.querySelector('textarea[name="g-recaptcha-response"]');
+    if (!textarea) {
+      textarea = document.createElement('textarea');
+      textarea.name = 'g-recaptcha-response';
+      textarea.id = 'g-recaptcha-response';
+      textarea.style.display = 'none';
+      (anchor.callback ? document.body : document.body).appendChild(textarea);
+    }
+    textarea.value = token;
+
+    // 2) Fire the explicit callback if the site provided one
+    if (anchor.callback) {
+      try { window[anchor.callback](token); } catch (e) { console.warn(e); }
+    }
+
+    // 3) Bubble a 'change' event so React / Vue forms re-read
+    try { textarea.dispatchEvent(new Event('change', { bubbles: true })); } catch (_) {}
+
+    console.info('[unified-captcha] recaptcha: solved ✓');
+    return { token };
   }
 
-  // Public hook used by the auto-solver loop
   if (typeof window !== 'undefined') {
     window.UnifiedCaptchaRecaptcha = { trySolve };
   }

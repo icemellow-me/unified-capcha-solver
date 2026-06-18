@@ -1,29 +1,34 @@
 // background.js — service worker.
 //
-// Responsibilities:
-//   - Storage CRUD proxy for content scripts (chrome.storage is available in
-//     content script context directly, but we keep this layer for parity
-//     with MV3 background-driven messaging if needed later).
-//   - Re-broadcast settings changes to all tabs so dynamic pages re-trigger
-//     solve attempts when the user flips a toggle in the popup.
+// Two responsibilities:
+//   1. Bridge for the popup to read/write chrome.storage without race conditions.
+//   2. When `autoSolve` is on and a content script requests it, kick the
+//      solver off in response to tab load events.
 //
-// This file is intentionally small — heavy lifting lives in the content
-// scripts which read storage directly via `UnifiedCaptchaStorage.get()`.
+// Note: in MV3, content scripts can read chrome.storage.local directly —
+// we keep this layer for the popup so the popup never has to import api_key.js.
 
-chrome.runtime.onMessage?.addListener((message, _sender, sendResponse) => {
-  if (!message || typeof message.type !== 'string') return false;
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (!msg || typeof msg.type !== 'string') return false;
 
-  switch (message.type) {
+  switch (msg.type) {
     case 'get_settings': {
       chrome.storage.local.get(UnifiedCaptchaStorage.STORAGE_KEY, (out) => {
-        sendResponse(out[UnifiedCaptchaStorage.STORAGE_KEY] || {});
+        const raw = out[UnifiedCaptchaStorage.STORAGE_KEY] || {};
+        const merged = {
+          ...UnifiedCaptchaStorage.DEFAULTS,
+          ...raw,
+          enabledSolvers: { ...UnifiedCaptchaStorage.DEFAULTS.enabledSolvers, ...(raw.enabledSolvers || {}) },
+        };
+        sendResponse(merged);
       });
-      return true; // keep message channel open
+      return true;
     }
 
     case 'set_settings': {
       chrome.storage.local.get(UnifiedCaptchaStorage.STORAGE_KEY, (current) => {
-        const merged = { ...(current[UnifiedCaptchaStorage.STORAGE_KEY] || {}), ...message.value };
+        const prev = current[UnifiedCaptchaStorage.STORAGE_KEY] || {};
+        const merged = { ...prev, ...(msg.value || {}) };
         chrome.storage.local.set({ [UnifiedCaptchaStorage.STORAGE_KEY]: merged }, () => {
           sendResponse(merged);
         });
@@ -31,11 +36,21 @@ chrome.runtime.onMessage?.addListener((message, _sender, sendResponse) => {
       return true;
     }
 
-    case 'probe_health': {
-      fetch((message.gatewayBaseUrl || 'http://172.17.0.2:8888') + '/health')
-        .then((r) => r.json())
-        .then((data) => sendResponse({ ok: true, data }))
+    case 'probe_servers': {
+      const settings = msg.settings || {};
+      Promise.all([
+        UnifiedCaptchaClient.probe('recaptcha', settings).then((r) => ['recaptcha', r]),
+        UnifiedCaptchaClient.probe('turnstile', settings).then((r) => ['turnstile', r]),
+      ])
+        .then((pairs) => sendResponse({ ok: true, results: Object.fromEntries(pairs) }))
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
+    }
+
+    case 'clear_settings': {
+      chrome.storage.local.remove(UnifiedCaptchaStorage.STORAGE_KEY, () => {
+        sendResponse({ ok: true });
+      });
       return true;
     }
 
@@ -44,4 +59,4 @@ chrome.runtime.onMessage?.addListener((message, _sender, sendResponse) => {
   }
 });
 
-console.debug('[UnifiedCaptcha] background service worker loaded');
+console.debug('[unified-captcha] background service worker loaded');

@@ -1,53 +1,103 @@
-// detect.js — auto-detect which captcha is on the current page.
-// Exposes a single helper `UnifiedCaptchaDetector.identify()` which
-// returns one of: 'recaptcha', 'turnstile', or null.
+// detect.js — inspect the live DOM and decide what captcha (if any) is here.
 //
-// Detection runs at document_idle because reCAPTCHA / Turnstile iframes
-// may be injected late and selectors might not exist at document_start.
+// Returns one of:
+//   'recaptcha'  — anchor element + googlekey found
+//   'turnstile'  — anchor element + sitekey found
+//   'hcaptcha'   — anchor element + sitekey found  (hCaptcha uses same DOM shape as Turnstile
+//                   but is served via hcaptcha.com; we disambiguate by hostname)
+//   null         — nothing to solve
+//
+// Exposes:
+//   UnifiedCaptchaDetector.identify()        → string | null
+//   UnifiedCaptchaDetector.findAnchor(type)  → {sitekey, pageurl, callback} | null
 
 const UnifiedCaptchaDetector = (() => {
-  function identify() {
-    // Check in priority order. reCAPTCHA iframes appear on any page even
-    // without a Google sitekey visible to us, so we look for the iframe src.
+  /** True if the URL hostname is hCaptcha (not Cloudflare). */
+  function isHcaptchaScope() {
     try {
-      // recaptcha v2 — anchor iframe naming pattern
+      const host = (location.hostname || '').toLowerCase();
+      return host === 'hcaptcha.com' || host.endsWith('.hcaptcha.com');
+    } catch (_) { return false; }
+  }
+
+  /**
+   * Walk the live DOM for captcha widgets and return the FIRST meaningful
+   * {sitekey, pageurl, callback, type} we find.  Heuristics ordered by
+   * reliability — iframe src wins when reCAPTCHA is present, otherwise
+   * data-sitekey attributes are the canonical source.
+   */
+  function findAnchor(type) {
+    const wantedType = type || null;          // 'recaptcha' | 'turnstile' | 'hcaptcha' | null
+    const pageurl = location.href;
+
+    // --- reCAPTCHA ---
+    if (!wantedType || wantedType === 'recaptcha') {
+      const rcAnchor = document.querySelector(
+        '.g-recaptcha[data-sitekey], .rc-anchor[data-sitekey], [data-hcaptcha-widget-id][data-sitekey], #rc-imageselect'
+      );
+      if (rcAnchor && rcAnchor.getAttribute('data-sitekey')) {
+        return {
+          type: 'recaptcha',
+          sitekey: rcAnchor.getAttribute('data-sitekey'),
+          pageurl,
+          callback: rcAnchor.getAttribute('data-callback') || null,
+        };
+      }
+      // Most reCAPTCHA iframes carry the googlekey in their src
       const rcFrame = document.querySelector(
         'iframe[src*="google.com/recaptcha"], iframe[src*="recaptcha/api"], iframe[src*="recaptcha.net"]'
       );
-      if (rcFrame) return 'recaptcha';
-
-      // recaptcha also has the g-recaptcha class
-      const rcDiv = document.querySelector(
-        '.g-recaptcha, [data-sitekey][data-sitekey]:not([data-sitekey^="0x"]), #rc-imageselect'
-      );
-      if (rcDiv) return 'recaptcha';
-
-      // Turnstile — widget container
-      const tsWidget = document.querySelector(
-        '.cf-turnstile, [data-sitekey][data-sitekey]'
-      );
-      // Some Turnstile widgets only carry the iframe
-      const tsFrame = document.querySelector(
-        'iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile.cloudflarestreams.com"]'
-      );
-      if (tsFrame) return 'turnstile';
-      if (tsWidget) {
-        // disambiguate: recaptcha ALSO uses [data-sitekey] — check widget class
-        if (tsWidget.classList.contains('cf-turnstile') ||
-            tsWidget.getAttribute('data-sitekey') && tsWidget.closest('.cf-turnstile')) {
-          return 'turnstile';
-        }
+      if (rcFrame) {
+        try {
+          const m = (rcFrame.getAttribute('src') || '').match(/[?&]k=([^&]+)/);
+          if (m && m[1]) {
+            return { type: 'recaptcha', sitekey: decodeURIComponent(m[1]), pageurl, callback: null };
+          }
+        } catch (_) { /* ignore */ }
       }
-
-      // Cloudflare "Just a moment…" / managed challenge (turnstile variant)
-      if (document.title && /just a moment|checking your browser/i.test(document.title)) {
-        return 'turnstile';
-      }
-    } catch (e) {
-      console.warn('[UnifiedCaptchaDetector] error', e);
     }
+
+    // --- Turnstile / hCaptcha ---
+    if (!wantedType || wantedType === 'turnstile' || wantedType === 'hcaptcha') {
+      // 1) Standard widget containers
+      const candidates = Array.from(document.querySelectorAll(
+        '.cf-turnstile[data-sitekey], [data-sitekey]:not(.g-recaptcha):not(.rc-anchor)'
+      ));
+      for (const el of candidates) {
+        const sitekey = el.getAttribute('data-sitekey');
+        if (!sitekey) continue;
+        const kind = isHcaptchaScope() ? 'hcaptcha' : 'turnstile';
+        return { type: kind, sitekey, pageurl, callback: el.getAttribute('data-callback') || null };
+      }
+      // 2) iframe fallback for hCaptcha / Turnstile
+      const captchaFrame = document.querySelector(
+        'iframe[src*="challenges.cloudflare.com"], iframe[src*="hcaptcha.com"]'
+      );
+      if (captchaFrame) {
+        try {
+          const src = captchaFrame.getAttribute('src') || '';
+          const m = src.match(/[?&]sitekey=([^&]+)/);
+          if (m && m[1]) {
+            const kind = (src.includes('hcaptcha.com') || isHcaptchaScope()) ? 'hcaptcha' : 'turnstile';
+            return { type: kind, sitekey: decodeURIComponent(m[1]), pageurl, callback: null };
+          }
+        } catch (_) { /* ignore */ }
+      }
+    }
+
     return null;
   }
 
-  return { identify };
+  /** Convenience: just tell me the type of captcha on this page. */
+  function identify() {
+    const a = findAnchor();
+    return a ? a.type : null;
+  }
+
+  /** Returns best-guess sitekey for any captcha found, regardless of type. */
+  function guessSitekey() {
+    return findAnchor();
+  }
+
+  return { identify, findAnchor, guessSitekey };
 })();
